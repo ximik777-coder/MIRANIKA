@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MIRANIKA AI HUB</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23E59838'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script>
+/* Запасной маскот, если картинки Кенни не подхватились */
+function kennyFallback(img) {
+  var ph = document.createElement("div");
+  ph.className = "kenny-ph " + (img.dataset && img.dataset.size === "lg" ? "lg" : "sm");
+  ph.textContent = "Kenny";
+  if (img.parentNode) img.replaceWith(ph);
+}
+</script>
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">M</div>
+      <div class="brand-text">
+        <div class="brand-name">MIRANIKA</div>
+        <div class="brand-sub">AI HUB · панель вахты</div>
+      </div>
+    </div>
+
+    <div class="side-label">Категории</div>
+    <nav class="cats" id="cats"></nav>
+
+    <div class="side-block">
+      <div class="side-label">Быстрые архивы</div>
+      <button class="side-btn" data-url="https://github.com/ximik777-coder/suno_local_v2/archive/refs/heads/main.zip">suno_local_v2.zip</button>
+      <button class="side-btn" data-url="https://github.com/ximik777-coder/ASTRA_FOURIER/archive/refs/heads/main.zip">ASTRA_FOURIER.zip</button>
+      <button class="side-btn accent" id="handoverBtn">Копировать промт вахты</button>
+    </div>
+
+    <div class="side-foot"><span id="conn">мостик: …</span> · Графит и Янтарь</div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="21" y1="21" x2="16.5" y2="16.5"></line>
+        </svg>
+        <input id="search" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Поиск: название, роль, описание…   (Ctrl+F)">
+      </div>
+      <div class="watch" id="watch">
+        <img id="kennyImg" src="assets/kenny_helmet.png" alt="Kenny" data-size="sm" onerror="kennyFallback(this)">
+        <div class="watch-text">
+          <div class="watch-title" id="watchTitle">Вахта активна</div>
+          <div class="watch-sub" id="watchSub">Готово 0 из 33</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="progress-row">
+      <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-pct" id="progressPct">0%</div>
+    </div>
+
+    <div class="fly-banner hidden" id="flyBanner">
+      <img src="assets/kenny_jump.png" alt="Kenny" data-size="lg" onerror="kennyFallback(this)">
+      <div class="fly-text">
+        <div class="fly-title">Полёт продолжается!</div>
+        <div class="fly-sub">Вся вахта пройдена. Кенни подмигивает и салютует.</div>
+      </div>
+    </div>
+
+    <div class="feed hidden" id="feed"></div>
+
+    <div class="cards-head">
+      <h2 id="sectionTitle">Все инструменты</h2>
+      <span class="count-chip" id="sectionCount"></span>
+    </div>
+
+    <section class="cards" id="cards"></section>
+
+    <section class="notes">
+      <label class="side-label" for="notes">Заметки вахты — синхронизируются с ядром Мираники</label>
+      <textarea id="notes" placeholder="Что сделано / что дальше / решения…"></textarea>
+    </section>
+
+    <footer class="foot">MIRANIKA AI HUB · 127.0.0.1:7847 · данные хранятся только на твоём компьютере</footer>
+  </main>
+
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

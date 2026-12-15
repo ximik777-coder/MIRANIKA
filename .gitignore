@@ -1,0 +1,17 @@
+﻿__pycache__/
+*.pyc
+models/
+acestep/
+engine_win/
+output/
+logs/
+*.wav
+*.mp3
+*.gguf
+*.exe
+*.dll
+
+miranika_memory/*.pt
+miranika_memory/*.jsonl
+miranika_memory/session_dump_*.md
+miranika_memory/persona_notes.md

@@ -1,0 +1,278 @@
+// === MIRANIKA_Browser v1.0 === развёрнуто лаунчером; правки ниже можно менять руками
+/* ============================================================
+   MIRANIKA BROWSER — userChrome.css
+   Тема «Графит и Янтарь» для Floorp (Gecko / Firefox ERS)
+   ------------------------------------------------------------
+   Графит #141416 · Графит-2 #1E1E22 · Разделители #2C2C32
+   Текст #EDEAE4 · Приглушённый #9A968E · Янтарь #E59838
+   Бирюзовый импульс Φ #4ECDC4
+   ------------------------------------------------------------
+   Без blur-фильтров и тяжёлых эффектов — только цвет и линии.
+   Разворачивается лаунчером MIRANIKA_Browser.
+   ============================================================ */
+
+@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");
+@namespace html url("http://www.w3.org/1999/xhtml");
+
+:root {
+  --mir-bg:        #141416;
+  --mir-panel:     #1E1E22;
+  --mir-divider:   #2C2C32;
+  --mir-text:      #EDEAE4;
+  --mir-muted:     #9A968E;
+  --mir-amber:     #E59838;
+  --mir-turquoise: #4ECDC4;
+  --mir-amber-soft: rgba(229, 153, 56, 0.14);
+
+  /* Перекрашиваем стандартные переменные Firefox/Floorp */
+  --lwt-accent-color: var(--mir-bg) !important;
+  --toolbar-bgcolor: var(--mir-panel) !important;
+  --toolbar-non-lwt-bgcolor: var(--mir-panel) !important;
+  --toolbar-non-lwt-textcolor: var(--mir-text) !important;
+  --toolbar-field-background-color: var(--mir-bg) !important;
+  --toolbar-field-border-color: var(--mir-divider) !important;
+  --lwt-sidebar-background-color: var(--mir-panel) !important;
+  --lwt-sidebar-text-color: var(--mir-text) !important;
+  --lwt-tab-text: var(--mir-muted) !important;
+  --tab-line-color: var(--mir-amber) !important;
+  --urlbarView-highlight-background: var(--mir-amber-soft) !important;
+}
+
+/* ------------------- Корень окна ------------------- */
+
+#main-window,
+#navigator-toolbox {
+  background: var(--mir-bg) !important;
+  color: var(--mir-text) !important;
+}
+
+/* ------------------- Панель вкладок ------------------- */
+
+#TabsToolbar,
+#tabbrowser-tabs,
+#TabsToolbar .toolbar-items {
+  background: var(--mir-bg) !important;
+}
+
+#tabbrowser-tabs {
+  --tab-min-height: 34px;
+}
+
+.tab-background {
+  background: transparent !important;
+  border-radius: 7px 7px 0 0 !important;
+  box-shadow: none !important;
+  border: 1px solid transparent !important;
+  border-bottom: none !important;
+}
+
+/* Фоновая вкладка — вторичный графит, текст приглушённый */
+.tabbrowser-tab:not([selected]):not([multiselected]) .tab-background {
+  background: var(--mir-panel) !important;
+  border-color: var(--mir-divider) !important;
+}
+
+/* Активная вкладка — янтарная метка сверху */
+.tabbrowser-tab[selected] .tab-background,
+.tabbrowser-tab[multiselected] .tab-background {
+  background: var(--mir-panel) !important;
+  border-color: var(--mir-amber) var(--mir-amber) var(--mir-divider) var(--mir-amber) !important;
+  box-shadow: inset 0 2px 0 var(--mir-amber) !important;
+}
+
+.tab-label-container,
+.tab-label {
+  color: var(--mir-muted) !important;
+}
+.tabbrowser-tab[selected] .tab-label-container,
+.tabbrowser-tab[selected] .tab-label,
+.tabbrowser-tab:hover .tab-label {
+  color: var(--mir-text) !important;
+}
+
+.tabbrowser-tab[progress] .tab-label {
+  color: var(--mir-turquoise) !important;
+}
+
+.tab-close-button {
+  color: var(--mir-muted) !important;
+}
+.tab-close-button:hover {
+  color: var(--mir-amber) !important;
+  background: var(--mir-amber-soft) !important;
+  border-radius: 4px !important;
+}
+
+#new-tab-button:hover,
+#tabs-newtab-button:hover {
+  background: var(--mir-amber-soft) !important;
+}
+
+/* Индикатор «аудио играет» — бирюзовый импульс Φ */
+.tabbrowser-tab[soundplaying] .tab-icon-sound {
+  color: var(--mir-turquoise) !important;
+}
+
+/* ------------------- Панель инструментов / URL-бар ------------------- */
+
+#nav-bar {
+  background: var(--mir-panel) !important;
+  border-bottom: 1px solid var(--mir-divider) !important;
+}
+
+#urlbar-background,
+#urlbar > #urlbar-background {
+  background: var(--mir-bg) !important;
+  border: 1px solid var(--mir-divider) !important;
+  border-radius: 8px !important;
+}
+
+#urlbar[open] > #urlbar-background,
+#urlbar:focus-within > #urlbar-background {
+  border-color: var(--mir-amber) !important;
+  box-shadow: 0 0 0 2px var(--mir-amber-soft) !important;
+}
+
+#urlbar-input-container input,
+.urlbar-input {
+  color: var(--mir-text) !important;
+}
+
+.urlbarView {
+  background: var(--mir-panel) !important;
+  border: 1px solid var(--mir-divider) !important;
+}
+.urlbarView-row {
+  color: var(--mir-text) !important;
+}
+.urlbarView-row[selected],
+.urlbarView-row:hover {
+  background: var(--mir-amber-soft) !important;
+}
+.urlbarView-url {
+  color: var(--mir-turquoise) !important;
+}
+
+/* Кнопки тулбара */
+toolbarbutton.toolbarbutton-1 {
+  color: var(--mir-muted) !important;
+}
+toolbarbutton.toolbarbutton-1:hover:not([disabled]) {
+  color: var(--mir-amber) !important;
+  background: var(--mir-amber-soft) !important;
+  border-radius: 6px !important;
+}
+toolbarbutton.toolbarbutton-1[open],
+toolbarbutton.toolbarbutton-1[active] {
+  color: var(--mir-amber) !important;
+}
+
+/* Кнопка панели Хаба, когда она открыта — янтарная */
+#sidebar-button[checked],
+#sidebar-switcher-target[active] {
+  color: var(--mir-amber) !important;
+}
+
+/* ------------------- Закладки ------------------- */
+
+#PersonalToolbar {
+  background: var(--mir-bg) !important;
+  border-bottom: 1px solid var(--mir-divider) !important;
+}
+#PersonalToolbar toolbarbutton {
+  color: var(--mir-muted) !important;
+}
+#PersonalToolbar toolbarbutton:hover {
+  color: var(--mir-amber) !important;
+  background: var(--mir-amber-soft) !important;
+}
+
+/* ------------------- Боковая панель (Panel Sidebar + Хаб) ------------------- */
+
+#sidebar-box,
+#sidebar,
+#sidebar-splitter {
+  background: var(--mir-panel) !important;
+  color: var(--mir-text) !important;
+  border-color: var(--mir-divider) !important;
+}
+#sidebar-splitter {
+  background: var(--mir-divider) !important;
+  width: 1px !important;
+}
+
+#sidebar-header {
+  background: var(--mir-bg) !important;
+  border-bottom: 1px solid var(--mir-divider) !important;
+  color: var(--mir-text) !important;
+}
+#sidebar-switcher-target,
+#sidebar-title {
+  color: var(--mir-text) !important;
+}
+#sidebar-switcher-target:hover {
+  color: var(--mir-amber) !important;
+  background: var(--mir-amber-soft) !important;
+}
+#sidebar-close-button:hover {
+  color: var(--mir-amber) !important;
+  background: var(--mir-amber-soft) !important;
+}
+
+/* ------------------- Меню и всплывашки ------------------- */
+
+menupopup,
+panel,
+#BMB_bookmarksPopup {
+  --panel-background: var(--mir-panel) !important;
+  --panel-color: var(--mir-text) !important;
+  --panel-border-color: var(--mir-divider) !important;
+}
+menuitem,
+menu {
+  color: var(--mir-text) !important;
+}
+menuitem:hover,
+menu:hover:not([disabled]) {
+  background: var(--mir-amber-soft) !important;
+  color: var(--mir-amber) !important;
+}
+menuseparator {
+  border-color: var(--mir-divider) !important;
+}
+
+/* ------------------- Статусная строка снизу ------------------- */
+
+#statuspanel-label {
+  background: var(--mir-panel) !important;
+  color: var(--mir-amber) !important;
+  border: 1px solid var(--mir-divider) !important;
+}
+
+/* ------------------- Find bar ------------------- */
+
+findbar {
+  background: var(--mir-panel) !important;
+  border-top: 1px solid var(--mir-divider) !important;
+  color: var(--mir-text) !important;
+}
+findbar html|input.findbar-textbox {
+  background: var(--mir-bg) !important;
+  color: var(--mir-text) !important;
+  border: 1px solid var(--mir-divider) !important;
+}
+
+/* ------------------- Скроллбары интерфейса браузера ------------------- */
+
+toolbox,
+#main-window {
+  scrollbar-color: var(--mir-amber) var(--mir-bg) !important;
+  scrollbar-width: thin !important;
+}
+
+/* Компактность: чуть tighter тулбары */
+#nav-bar,
+#PersonalToolbar {
+  min-height: 36px !important;
+  max-height: 44px !important;
+}

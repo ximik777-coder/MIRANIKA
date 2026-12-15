@@ -1,0 +1,116 @@
+// === MIRANIKA_Browser v1.0 === развёрнуто лаунчером; правки ниже можно менять руками
+/* ============================================================
+   MIRANIKA BROWSER — userContent.css
+   Графитовая стартовая страница (about:newtab / about:home)
+   и графитово-янтарные скроллбары на всех страницах.
+   Разворачивается лаунчером MIRANIKA_Browser.
+   ============================================================ */
+
+/* ------------------- Скроллбары на всех веб-страницах -------------------
+   Тонкие, графитовые с янтарным бегунком. Работает в Gecko 121+
+   (CSS scrollbar-color / scrollbar-width). */
+
+* {
+  scrollbar-color: #E59838 #1E1E22 !important;
+  scrollbar-width: thin !important;
+}
+
+/* ------------------- Стартовая страница «командный мостик» ------------------- */
+
+@-moz-document url(about:newtab), url(about:home) {
+
+  body {
+    background: #141416 !important;
+    color: #EDEAE4 !important;
+  }
+
+  /* Верхняя янтарная линия — «мостик» просыпается */
+  body::before {
+    content: "";
+    display: block;
+    height: 2px;
+    background: linear-gradient(90deg, #E59838 0%, #4ECDC4 60%, transparent 100%);
+    margin-bottom: 18px;
+  }
+
+  .search-wrapper input,
+  .search-wrapper .search-inner-wrapper input {
+    background: #1E1E22 !important;
+    color: #EDEAE4 !important;
+    border: 1px solid #2C2C32 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+  }
+  .search-wrapper input:focus {
+    border-color: #E59838 !important;
+    box-shadow: 0 0 0 2px rgba(229, 152, 56, 0.18) !important;
+  }
+  .search-wrapper .search-button {
+    background: #1E1E22 !important;
+    border: 1px solid #2C2C32 !important;
+  }
+  .search-wrapper .search-button:hover {
+    background: rgba(229, 152, 56, 0.14) !important;
+  }
+
+  .top-site-outer .tile {
+    background: #1E1E22 !important;
+    border: 1px solid #2C2C32 !important;
+    border-radius: 10px !important;
+  }
+  .top-site-outer .title {
+    color: #9A968E !important;
+  }
+  .top-site-outer:hover .title {
+    color: #E59838 !important;
+  }
+
+  .section-title span {
+    color: #EDEAE4 !important;
+  }
+
+  .card-outer,
+  .card {
+    background: #1E1E22 !important;
+    border: 1px solid #2C2C32 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+  }
+  .card-outer .card-title,
+  .card .card-title {
+    color: #EDEAE4 !important;
+  }
+  .card-outer .card-description,
+  .card .card-description,
+  .card-outer .card-context,
+  .card .card-context {
+    color: #9A968E !important;
+  }
+  .card-outer:hover,
+  .card:hover {
+    border-color: #E59838 !important;
+    box-shadow: none !important;
+  }
+
+  /* Кнопки и чипы на стартовой странице */
+  button.icon,
+  .actions button {
+    background: #1E1E22 !important;
+    color: #9A968E !important;
+    border: 1px solid #2C2C32 !important;
+  }
+  button.icon:hover,
+  .actions button:hover {
+    color: #E59838 !important;
+    border-color: #E59838 !important;
+  }
+}
+
+/* ------------------- about:blank тоже графитовый ------------------- */
+
+@-moz-document url(about:blank) {
+  html,
+  body {
+    background: #141416 !important;
+  }
+}
