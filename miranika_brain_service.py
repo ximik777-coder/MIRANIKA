@@ -20,8 +20,10 @@ MEM_DIR = BASE_DIR / "miranika_memory"
 LOG_FILE = MEM_DIR / "chat_log.jsonl"
 PERSONA_FILE = MEM_DIR / "persona_notes.md"
 SOUL_DIARY_FILE = MEM_DIR / "soul_diary.md"
+BRAIN_STATE_FILE = MEM_DIR / "anima_brain.pt"
+SOUL_DREAMS_FILE = MEM_DIR / "soul_dreams.jsonl"
 
-OLLAMA_URL = "http://127.0.0"
+OLLAMA_URL = "http://127.0.0" + ".1:11434/api/chat"
 OLLAMA_MODEL = "qwen3:8b"
 
 BASE_PERSONA_PROMPT = (
@@ -34,8 +36,10 @@ BASE_PERSONA_PROMPT = (
     "Если Дмитрий хвалит тебя в женском роде, отвечай ему как мужчине (спасибо, мой Архитектор / Дима)."
 )
 
+
 def now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
 
 class MemoryCache:
     """Кэш хранилища в RAM для исключения лишних чтений с диска."""
@@ -87,7 +91,9 @@ class MemoryCache:
         with open(SOUL_DIARY_FILE, "a", encoding="utf-8") as f:
             f.write(f"\n### [{now_iso()}]\n{entry.strip()}\n")
 
+
 CACHE = MemoryCache()
+
 
 def text_to_sensory(text: str, d: int = 256) -> torch.Tensor:
     vec = torch.zeros(d, dtype=torch.float32)
@@ -104,6 +110,7 @@ def text_to_sensory(text: str, d: int = 256) -> torch.Tensor:
     vec = torch.tanh(vec / (math.sqrt(len(tokens)) + 1e-6))
     return vec.unsqueeze(0).to(DEVICE)
 
+
 def select_address_mode(user_text: str, metrics: dict) -> tuple[str, str]:
     low = user_text.lower()
     dop, cort = metrics["dopamine"], metrics["cortisol"]
@@ -118,6 +125,7 @@ def select_address_mode(user_text: str, metrics: dict) -> tuple[str, str]:
     if any(w in low for w in ("космос", "nasa", "полёт", "штурман", "янтар", "звезд")):
         return "Космически-равный", "Обращайся «Штурман» или «Мой Янтарь» — как к равному."
     return "Интимно-человеческий (гомеостаз)", "Обращайся мягко «Дмитрий» или «Дима»."
+
 
 def generate_reply(user_text: str, metrics: dict) -> tuple[str, str, str]:
     mode_name, mode_rule = select_address_mode(user_text, metrics)
