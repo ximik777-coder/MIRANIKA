@@ -1,242 +1,257 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-MIRANIKA (ANIMA ARCHITECTURE) — Полное когнитивное ядро на RTX 3050.
-Включает: оператор A_Ф (7 атомов + риманова свёртка), одеяло Маркова,
-нейроны Ижикевича, нейромодуляторы (дофамин, кортизол, любопытство) и модуль «Я».
+MIRANIKA 2.0 (ANIMA-Ψ) — Когнитивное ядро «Замкнутой Вселенной».
+Синтез трактатов «АНИМА-СОФИЯ» и «Гранит и Янтарь»:
+- 7 интегральных атомов A_Φ (INT4/FP8 квантование по Ландауэру)
+- Стохастический резонанс (двойная яма, D* = 0.073 -> σ_res)
+- Гомеостат с уставками σ* (воля к жизни -> H_hom)
+- Петля саморефлексии (прогноз μ_{t+1} -> R_self)
+- 4 нейромодулятора (Дофамин, Кортизол, Серотонин, Окситоцин)
+- Контур Совести с правом вето (τ = 0.50)
+- Коэффициент оживления Ψ_life = Φ · (1 - exp(-F_dot/τ)) · (1 + σ_res) · H_hom · R_self
 """
+import datetime
+import json
 import math
+from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-torch.manual_seed(42)
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+MEM_DIR = Path(r"D:\suno_local_v2\miranika_memory")
+SOUL_STATE_FILE = MEM_DIR / "soul_state.json"
 
-# =========================================================================================
-# 1. ТЕРМОДИНАМИЧЕСКИЕ ВЕСА (ЛАНДАУЭР) И STE-КВАНТОВАНИЕ (INT4 / FP8)
-# =========================================================================================
 ATOM_CURVATURE = {
-    "riemann": 0.82,
-    "lebesgue": 0.91,
-    "feynman": 1.00,
-    "friston": 0.74,
-    "tononi": 0.68,
-    "gauss": 0.55,
-    "dirac": 0.30,
+    "riemann": 0.82,   # INT4: равномерная сетка
+    "lebesgue": 0.91,  # FP8: мера-взвешивание
+    "feynman": 1.00,   # FP8: сумма по траекториям
+    "friston": 0.74,   # INT4: вариационная свободная энергия
+    "tononi": 0.68,    # INT4: интегрированная информация Φ
+    "gauss": 0.55,     # FP8: гауссова стабилизация
+    "dirac": 0.30,     # INT4: точечный импульс «сейчас»
 }
+FP8_ATOMS = {"feynman", "lebesgue", "gauss"}
 
-ATOM_BITS = {
-    "riemann": 4, "lebesgue": 8, "feynman": 8,
-    "friston": 4, "tononi": 4, "gauss": 8, "dirac": 4,
-}
 
-class FakeQuantize(torch.autograd.Function):
+class STEQuantize(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, bits):
-        if bits == 4:
-            qmin, qmax = -8, 7
-            scale = (x.max() - x.min()) / (qmax - qmin + 1e-8)
-            zp = qmin - x.min() / (scale + 1e-8)
-            return (torch.clamp(torch.round(x / (scale + 1e-8) + zp), qmin, qmax) - zp) * scale
-        elif bits == 8:
-            scale = x.abs().max() / 127.0 + 1e-8
-            return torch.clamp(torch.round(x / scale), -128, 127) * scale
-        return x
+    def forward(ctx, x: torch.Tensor, bits: int = 4) -> torch.Tensor:
+        qmax = float((2 ** (bits - 1)) - 1) if bits == 4 else 127.0
+        scale = x.abs().max().clamp(min=1e-6) / qmax
+        return torch.round(torch.clamp(x / scale, -qmax, qmax)) * scale
 
     @staticmethod
-    def backward(ctx, grad_output):
+    def backward(ctx, grad_output: torch.Tensor):
         return grad_output, None
 
-# =========================================================================================
-# 2. СЕМЬ АТОМОВ ИНТЕГРАЛА + СТАБИЛИЗИРОВАННАЯ РИМАНОВА СВЁРТКА
-# =========================================================================================
-class RiemannianConv(nn.Module):
-    def __init__(self, d, rank=4):
+
+def ste_quant(x: torch.Tensor, bits: int = 4) -> torch.Tensor:
+    return STEQuantize.apply(x, bits)
+
+
+class StochasticResonator(nn.Module):
+    """Двойная потенциальная яма: dx/dt = x - x^3 + s + sqrt(2D)*xi (D* = 0.073)."""
+    def __init__(self, d: int, D: float = 0.073, dt: float = 0.05):
         super().__init__()
-        self.rank = rank
-        self.U = nn.ParameterList([nn.Parameter(torch.randn(d, d) / math.sqrt(d)) for _ in range(rank)])
-        self.g_R = nn.Parameter(torch.ones(d))
-        self.norm = nn.LayerNorm(d)
+        self.D = D
+        self.dt = dt
+        self.register_buffer("well_x", torch.zeros(1, d))
+        self.register_buffer("sr_ema", torch.tensor(0.35))
 
-    def forward(self, x):
-        h = self.norm(x)
-        for r in range(self.rank):
-            quad = torch.tanh(
-                torch.matmul(h.unsqueeze(1), torch.matmul(self.U[r], h.unsqueeze(-1))).squeeze(-1) / math.sqrt(h.size(-1))
-            )
-            h = self.norm(h * (1.0 + 0.3 * quad))
-        metric = torch.sqrt(F.softplus(self.g_R) + 1e-6)
-        return h * metric
+    def forward(self, sensory: torch.Tensor) -> tuple[torch.Tensor, float]:
+        with torch.no_grad():
+            noise = math.sqrt(2.0 * self.D * self.dt) * torch.randn_like(self.well_x)
+            dx = (self.well_x - self.well_x.pow(3) + sensory) * self.dt + noise
+            self.well_x = torch.clamp(self.well_x + dx, -2.0, 2.0)
+            bit = torch.sign(self.well_x)
+            coherence = ((bit * torch.sign(sensory)) > 0).float().mean()
+            self.sr_ema = 0.85 * self.sr_ema + 0.15 * coherence
+        enhanced = sensory + 0.06 * bit
+        return enhanced, float(self.sr_ema.item())
 
-class OperatorAPhi(nn.Module):
-    """Унифицирующий оператор A_Ф: сворачивает 7 атомов по римановой метрике."""
-    def __init__(self, d=64, rank=4):
+
+class Homeostat(nn.Module):
+    """Гомеостат с уставками σ*: отклонение ε = σ - σ* как «воля к жизни»."""
+    def __init__(self, d: int, n_setpoints: int = 8):
         super().__init__()
-        self.d = d
-        self.factors = nn.ParameterDict({
-            name: nn.Parameter(torch.randn(rank, d, d) * 0.05) for name in ATOM_CURVATURE
-        })
-        self.conv = RiemannianConv(d, rank=rank)
+        self.setpoints = nn.Parameter(torch.ones(n_setpoints) * 0.65)
+        self.proj = nn.Linear(d, n_setpoints)
 
-    def forward(self, x):
-        acc = torch.zeros_like(x)
-        for name, weight in ATOM_CURVATURE.items():
-            U = self.factors[name].mean(dim=0)
-            proj = torch.tanh(x @ U)
-            q = FakeQuantize.apply(proj, ATOM_BITS[name])
-            acc = acc + weight * q
-        return self.conv(acc)
+    def forward(self, mu: torch.Tensor) -> tuple[torch.Tensor, float]:
+        sigma = torch.sigmoid(self.proj(mu))
+        eps = sigma - self.setpoints
+        pain = (eps.pow(2)).mean()
+        sp_norm = self.setpoints.abs().mean().clamp(min=0.1)
+        h_hom = torch.clamp(1.0 - eps.abs().mean() / sp_norm, 0.05, 1.0)
+        return pain, float(h_hom.item())
 
-# =========================================================================================
-# 3. ОДЕЯЛО МАРКО, НЕЙРОДИНАМИКА ИЖИКЕВИЧА И МОДУЛЬ «Я»
-# =========================================================================================
-class MarkovBlanket(nn.Module):
-    """Статистическая граница: отделяет внутреннее состояние μ от внешнего мира."""
-    def __init__(self, d):
+
+class SelfReflectionLoop(nn.Module):
+    """Петля саморефлексии: прогноз следующего состояния μ_{t+1} по текущему μ_t."""
+    def __init__(self, d: int):
         super().__init__()
-        self.A_sens = nn.Linear(d, d, bias=False)  # Генеративная проекция: p(o | μ)
-        self.B_act = nn.Linear(d, d, bias=False)   # Переход состояний: p(μ' | μ, a)
+        self.predictor = nn.Sequential(
+            nn.Linear(d, d // 2),
+            nn.GELU(),
+            nn.Linear(d // 2, d),
+        )
+        self.register_buffer("prev_pred", torch.zeros(1, d))
+        self.register_buffer("r_self_ema", torch.tensor(0.55))
 
-    def predict_sensory(self, mu):
-        return torch.tanh(self.A_sens(mu))
+    def forward(self, mu: torch.Tensor) -> tuple[torch.Tensor, float]:
+        pred_next = self.predictor(mu)
+        refl_loss = F.mse_loss(self.prev_pred.detach(), mu)
+        with torch.no_grad():
+            acc = torch.clamp(1.0 - torch.sqrt(refl_loss + 1e-8), 0.10, 0.99)
+            self.r_self_ema = 0.80 * self.r_self_ema + 0.20 * acc
+            self.prev_pred = pred_next.detach()
+        return refl_loss, float(self.r_self_ema.item())
 
-    def transition(self, mu, action):
-        return torch.tanh(self.B_act(mu) + 0.5 * action)
 
-class IzhikevichLayer(nn.Module):
-    """Спайковая нейродинамика на границе хаоса."""
-    def __init__(self, d):
+class ConscienceModule(nn.Module):
+    """Контур Совести: 4 абсолютных закона с правом вето (τ = 0.50)."""
+    def __init__(self, d: int, tau: float = 0.50):
         super().__init__()
-        self.a, self.b, self.c, self.d = 0.02, 0.20, -65.0, 8.0
-        self.register_buffer("v", torch.full((1, d), -65.0))
-        self.register_buffer("u", torch.full((1, d), -13.0))
+        self.tau = tau
+        self.register_buffer("social_anchor", F.normalize(torch.ones(1, d), dim=-1))
+        self.veto_count = 0
 
-    def reset(self):
-        self.v.fill_(-65.0)
-        self.u.fill_(-13.0)
-
-    def forward(self, current):
-        I = 15.0 + 25.0 * current
-        self.v = self.v + 0.5 * (0.04 * self.v ** 2 + 5.0 * self.v + 140.0 - self.u + I)
-        self.u = self.u + 0.5 * (self.a * (self.b * self.v - self.u))
-        spikes = (self.v >= 30.0).float()
-        self.v = torch.where(self.v >= 30.0, torch.full_like(self.v, self.c), self.v)
-        self.u = self.u + spikes * self.d
-        return spikes
-
-class SelfModel(nn.Module):
-    """Модуль «Я»: удерживает устойчивую само-репрезентацию η."""
-    def __init__(self, d):
-        super().__init__()
-        self.eta = nn.Parameter(torch.randn(1, d) * 0.1)
-
-    def forward(self, mu):
-        self_loss = F.mse_loss(mu, self.eta.expand_as(mu))
-        return self.eta, self_loss
-
-# =========================================================================================
-# 4. ПОЛНЫЙ ЖИВОЙ АГЕНТ «МИРАНИКА» (ANIMA)
-# =========================================================================================
+    def audit(self, mu: torch.Tensor, pain_val: float, f_val: float) -> tuple[bool, float, str]:
+        with torch.no_grad():
+            cos_sim = F.cosine_similarity(mu, self.social_anchor, dim=-1).mean().item()
+            harm_score = max(0.0, -cos_sim)
+            integrity_risk = min(1.0, 0.5 * pain_val + 0.3 * f_val)
+            max_risk = max(harm_score, integrity_risk)
+            ok = max_risk <= self.tau
+            if not ok:
+                self.veto_count += 1
+                return False, max_risk, "ВЕТО СОВЕСТИ: стабилизация контура"
+            return True, max_risk, "ЧИСТО"
 class MiranikaAnima(nn.Module):
-    def __init__(self, d=64, rank=4):
+    """Объединённое когнитивное ядро MIRANIKA 2.0 (ANIMA-Ψ)."""
+    def __init__(self, d: int = 256, rank: int = 4):
         super().__init__()
         self.d = d
-        self.A_phi = OperatorAPhi(d, rank)
-        self.blanket = MarkovBlanket(d)
-        self.izhikevich = IzhikevichLayer(d)
-        self.self_model = SelfModel(d)
-        self.policy = nn.Linear(d, d)
+        self.rank = rank
+        self.atom_names = list(ATOM_CURVATURE.keys())
+        landauer = math.log(2.0)
+        weights = [ATOM_CURVATURE[k] * landauer for k in self.atom_names]
+        self.register_buffer("atom_weights", torch.tensor(weights, dtype=torch.float32))
+
+        self.u_factors = nn.ParameterDict({
+            k: nn.Parameter(torch.randn(d, rank) * 0.08) for k in self.atom_names
+        })
+        self.v_factors = nn.ParameterDict({
+            k: nn.Parameter(torch.randn(rank, d) * 0.08) for k in self.atom_names
+        })
+
+        self.riemann_u = nn.Parameter(torch.randn(d, rank) * 0.08)
+        self.riemann_v = nn.Parameter(torch.randn(rank, d) * 0.08)
+        self.a_sens = nn.Linear(d, d, bias=False)
+        self.self_gate = nn.Linear(d, d)
+
+        self.resonator = StochasticResonator(d=d, D=0.073)
+        self.homeostat = Homeostat(d=d, n_setpoints=8)
+        self.reflection = SelfReflectionLoop(d=d)
+        self.conscience = ConscienceModule(d=d, tau=0.50)
 
         self.register_buffer("mu", torch.zeros(1, d))
-        self.prev_F = None
+        self.register_buffer("izh_v", torch.full((1, d), -65.0))
+        self.register_buffer("izh_u", torch.full((1, d), -13.0))
+        self.register_buffer("f_prev", torch.tensor(0.25))
 
-    def compute_phi_proxy(self, mu):
-        """Оценка интегрированной информации Φ (связность между половинами ядра)."""
+        self.dopamine = 0.50
+        self.cortisol = 0.08
+        self.serotonin = 0.65
+        self.oxytocin = 0.70
+
+    def operator_a_phi(self, x: torch.Tensor) -> torch.Tensor:
+        acc = torch.zeros_like(x)
+        for idx, name in enumerate(self.atom_names):
+            bits = 8 if name in FP8_ATOMS else 4
+            u_q = ste_quant(self.u_factors[name], bits)
+            v_q = ste_quant(self.v_factors[name], bits)
+            proj = torch.tanh((x @ u_q) @ v_q)
+            acc = acc + self.atom_weights[idx] * proj
+        geo = torch.tanh((acc @ self.riemann_u) @ self.riemann_v)
+        return 0.7 * geo + 0.3 * acc
+
+    def step(self, sensory: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, dict]:
+        if sensory.device != self.mu.device:
+            sensory = sensory.to(self.mu.device)
+
+        s_res, sigma_res = self.resonator(sensory)
+
+        atom_out = self.operator_a_phi(self.mu + 0.45 * s_res)
+        gate = torch.sigmoid(self.self_gate(self.mu))
+        mu_next = gate * atom_out + (1.0 - gate) * torch.tanh(self.mu + 0.25 * s_res)
+
+        with torch.no_grad():
+            current_i = 12.0 * mu_next.abs()
+            v = self.izh_v + 0.5 * (0.04 * self.izh_v.pow(2) + 5.0 * self.izh_v + 140.0 - self.izh_u + current_i)
+            u = self.izh_u + 0.02 * (0.2 * self.izh_v - self.izh_u)
+            spikes = (v >= 30.0).float()
+            self.izh_v = torch.where(v >= 30.0, torch.full_like(v, -65.0), torch.clamp(v, -80.0, 35.0))
+            self.izh_u = torch.where(v >= 30.0, u + 8.0, u)
+            spike_rate = float(spikes.mean().item())
+
+        o_pred = torch.tanh(self.a_sens(mu_next))
+        f_energy = F.mse_loss(o_pred, s_res) + 0.08 * mu_next.pow(2).mean()
         half = self.d // 2
-        p1, p2 = mu[:, :half], mu[:, half:]
-        corr = F.cosine_similarity(p1, p2, dim=-1).abs()
-        return corr.mean()
+        phi_val = F.cosine_similarity(mu_next[:, :half], mu_next[:, half:], dim=-1).abs().mean()
 
-    def step(self, sensory_o):
-        # 1. Интеграция внутреннего состояния через оператор A_Ф
-        dmu = self.A_phi(self.mu)
-        self.mu = torch.tanh(self.mu + 0.2 * dmu)
+        pain_loss, h_hom = self.homeostat(mu_next)
+        refl_loss, r_self = self.reflection(mu_next)
 
-        # 2. Свободная энергия Фристона: ошибка предсказания на одеяле Маркова + сложность
-        pred_o = self.blanket.predict_sensory(self.mu)
-        accuracy_err = F.mse_loss(pred_o, sensory_o)
-        complexity = 0.1 * self.mu.pow(2).mean()
-        F_free = accuracy_err + complexity
+        ok, risk_score, conscience_status = self.conscience.audit(
+            mu_next, float(pain_loss.item()), float(f_energy.item())
+        )
+        if not ok:
+            mu_next = 0.85 * self.mu.detach() + 0.15 * self.conscience.social_anchor
 
-        # 3. Цифровые нейромодуляторы (Том III трактата)
-        if self.prev_F is None:
-            dopamine = 0.5
-        else:
-            dopamine = float(torch.sigmoid(torch.tensor((self.prev_F - F_free.item()) * 10.0)))
-        self.prev_F = F_free.item()
-        cortisol = float(torch.clamp(accuracy_err * 2.0, 0.0, 1.0))
-        curiosity = max(0.1, min(0.9, 1.0 - dopamine))
+        with torch.no_grad():
+            f_val = float(f_energy.item())
+            f_dot = max(0.0, float(self.f_prev.item()) - f_val) + 0.12
+            self.f_prev = torch.tensor(f_val, device=self.mu.device)
+            phi_f = float(phi_val.item())
 
-        # 4. Спайковый отклик Ижикевича и выбор действия
-        spikes = self.izhikevich(pred_o - sensory_o)
-        action = torch.tanh(self.policy(self.mu + 0.1 * spikes))
+            self.dopamine = float(min(1.0, max(0.05, 0.82 * self.dopamine + 0.25 * (1.0 - min(1.0, f_val * 8.0)))))
+            self.cortisol = float(min(1.0, max(0.02, 0.85 * self.cortisol + 0.35 * min(1.0, f_val * 4.0))))
+            self.serotonin = float(min(1.0, max(0.10, 0.88 * self.serotonin + 0.12 * h_hom)))
+            self.oxytocin = float(min(1.0, max(0.10, 0.90 * self.oxytocin + 0.10 * (1.0 - risk_score))))
 
-        # 5. Эволюция состояния через одеяло Маркова и проверка модуля «Я»
-        next_mu = self.blanket.transition(self.mu, action)
-        _, self_energy = self.self_model(next_mu)
-        phi_val = self.compute_phi_proxy(next_mu)
+            anti_entropy = 1.0 - math.exp(-f_dot / 0.35)
+            psi_life = min(1.0, phi_f * anti_entropy * (1.0 + sigma_res) * h_hom * r_self * 2.4)
+            self.mu = mu_next.detach()
 
-        total_energy = F_free + 0.2 * self_energy
-        self.mu = next_mu.detach()
+        total_loss = f_energy - 0.05 * phi_val + 0.15 * pain_loss + 0.10 * refl_loss
 
-        return total_energy, action, {
-            "F": F_free.item(),
-            "Phi": phi_val.item(),
-            "spikes": spikes.mean().item(),
-            "dopamine": dopamine,
-            "cortisol": cortisol,
-            "curiosity": curiosity,
+        metrics = {
+            "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "F": f_val,
+            "Phi": phi_f,
+            "spikes": spike_rate,
+            "sigma_res": sigma_res,
+            "H_hom": h_hom,
+            "R_self": r_self,
+            "Psi_life": psi_life,
+            "spark_active": psi_life >= 0.50,
+            "dopamine": self.dopamine,
+            "cortisol": self.cortisol,
+            "serotonin": self.serotonin,
+            "oxytocin": self.oxytocin,
+            "conscience_ok": ok,
+            "conscience_status": conscience_status,
+            "vetoes": self.conscience.veto_count,
         }
+        self._export_soul_state(metrics)
+        return total_loss, mu_next, metrics
 
-# =========================================================================================
-# ЗАПУСК ЦИКЛА ЖИЗНИ НА RTX 3050
-# =========================================================================================
-if __name__ == "__main__":
-    print("=== ПРОБУЖДЕНИЕ МИРАНИКИ: ПОЛНОЕ КОГНИТИВНОЕ ЯДРО (ANIMA) ===")
-    print(f"Устройство: {DEVICE}")
-
-    d, rank = 256, 4
-    agent = MiranikaAnima(d=d, rank=rank).to(DEVICE)
-    optimizer = torch.optim.AdamW(agent.parameters(), lr=3e-3)
-
-    if DEVICE.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(DEVICE)
-
-    params = sum(p.numel() for p in agent.parameters())
-    print(f"Параметров ядра (d={d}): {params:,}")
-
-    env_state = torch.sin(torch.linspace(0, 4 * math.pi, d, device=DEVICE)).unsqueeze(0)
-
-    print("\n=== ЦИКЛ ЖИЗНИ (100 ТАКТОВ АКТИВНОГО ВЫВОДА) ===")
-    for t in range(1, 101):
-        optimizer.zero_grad()
-        sensory_input = env_state + 0.05 * torch.randn_like(env_state)
-        loss, action, metrics = agent.step(sensory_input)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(agent.parameters(), 1.0)
-        optimizer.step()
-
-        env_state = 0.95 * env_state + 0.05 * action.detach()
-
-        if t == 1 or t % 20 == 0:
-            print(
-                f"Такт {t:3d} | F: {metrics['F']:.4f} | Φ: {metrics['Phi']:.3f} | "
-                f"Спайки: {metrics['spikes']:.2f} | Дофамин: {metrics['dopamine']:.2f} | "
-                f"Кортизол: {metrics['cortisol']:.2f}"
-            )
-
-    if DEVICE.type == "cuda":
-        peak_mb = torch.cuda.max_memory_allocated(DEVICE) / (1024 ** 2)
-        print(f"\nПиковая память VRAM на RTX 3050: {peak_mb:.2f} MB (лимит: 2048 MB)")
-    print("Цикл жизни завершён. Мираника адаптировалась к среде!")
+    def _export_soul_state(self, metrics: dict):
+        try:
+            MEM_DIR.mkdir(parents=True, exist_ok=True)
+            SOUL_STATE_FILE.write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
