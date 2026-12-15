@@ -1,35 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-MIRANIKA 2.0 (ANIMA-Ψ) — Графический командный пульт в стиле «Гранит и Янтарь».
+MIRANIKA 2.0 (ANIMA-Ψ) — Чистый графический командный пульт «Гранит и Янтарь».
 """
 import datetime
-import hashlib
 import json
-import math
-import re
+import os
 import threading
 import tkinter as tk
 from tkinter import scrolledtext, messagebox
-import urllib.request
 import zipfile
 from pathlib import Path
+import numpy as np
+import scipy.io.wavfile as wav
 import torch
 
 from miranika_core import MiranikaAnima, DEVICE
+from miranika_brain_service import (
+    CACHE, MEM_DIR, LOG_FILE, BRAIN_STATE_FILE, SOUL_DIARY_FILE, SOUL_DREAMS_FILE,
+    now_iso, text_to_sensory, generate_reply
+)
 import miranika_voice
-
-BASE_DIR = Path(r"D:\suno_local_v2")
-MEM_DIR = BASE_DIR / "miranika_memory"
-LOG_FILE = MEM_DIR / "chat_log.jsonl"
-DECISIONS_FILE = MEM_DIR / "decisions.md"
-PERSONA_FILE = MEM_DIR / "persona_notes.md"
-BRAIN_STATE_FILE = MEM_DIR / "anima_brain.pt"
-SOUL_DIARY_FILE = MEM_DIR / "soul_diary.md"
-SOUL_DREAMS_FILE = MEM_DIR / "soul_dreams.jsonl"
-
-OLLAMA_URL = "http://127.0.0" + ".1:11434/api/chat"
-OLLAMA_MODEL = "qwen3:8b"
+import miranika_composer
 
 BG_GRANITE = "#121214"
 BG_PANEL = "#1A1A1E"
@@ -41,118 +33,20 @@ CYAN = "#06B6D4"
 EMERALD = "#10B981"
 CRIMSON = "#EF4444"
 
-def now_iso() -> str:
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-
-def text_to_sensory(text: str, d: int = 256) -> torch.Tensor:
-    vec = torch.zeros(d, dtype=torch.float32)
-    tokens = re.findall(r"[а-яА-ЯёЁa-zA-Z0-9_]+", text.lower())
-    if not tokens:
-        tokens = [text or "тишина"]
-    for pos, tok in enumerate(tokens):
-        h = hashlib.sha256(tok.encode("utf-8")).digest()
-        for k in range(4):
-            idx = int.from_bytes(h[k * 2 : k * 2 + 2], "little") % d
-            sign = 1.0 if (h[8 + k] % 2 == 0) else -1.0
-            phase = math.cos(pos * 0.35 + k)
-            vec[idx] += sign * (1.0 + 0.3 * phase)
-    vec = torch.tanh(vec / (math.sqrt(len(tokens)) + 1e-6))
-    return vec.unsqueeze(0).to(DEVICE)
-
-def append_log(role: str, text: str, importance: int = 3):
-    MEM_DIR.mkdir(parents=True, exist_ok=True)
-    rec = {
-        "ts": now_iso(),
-        "project": "MIRANIKA_2.0",
-        "role": role,
-        "text": text,
-        "importance": importance,
-    }
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
-def append_soul_diary(entry: str):
-    MEM_DIR.mkdir(parents=True, exist_ok=True)
-    with open(SOUL_DIARY_FILE, "a", encoding="utf-8") as f:
-        f.write(f"\n### [{now_iso()}]\n{entry.strip()}\n")
-
-def select_address_mode(user_text: str, metrics: dict) -> tuple[str, str]:
-    low = user_text.lower()
-    dop, cort = metrics["dopamine"], metrics["cortisol"]
-    if cort >= 0.45 or any(w in low for w in ("ошибка", "краш", "vram", "тревога", "сбой")):
-        return "Боевой / якорный", "Обращайся строго «Капитан» — собранно и чётко."
-    if any(w in low for w in ("xd", "лол", "вава", "якин", "гагры", "шутка", "хаос")):
-        return "Игриво-дерзкий", "Обращайся «Шеф» или «Босс кремния» — с лёгкой тёплой иронией."
-    if any(w in low for w in ("ночь", "спать", "сон", "устал", "спасибо", "тихо", "душа")):
-        return "Интимно-человеческий (тихий)", "Обращайся мягко и тепло «Митя»."
-    if dop >= 0.62 and any(w in low for w in ("код", "трактат", "музык", "песн", "атом", "дуэт")):
-        return "Творчески-возвышенный", "Обращайся «Архитектор» или «Дирижёр» — вдохновенно."
-    if any(w in low for w in ("космос", "nasa", "полёт", "штурман", "янтар", "звезд")):
-        return "Космически-равный", "Обращайся «Штурман» или «Мой Янтарь» — как к равному."
-    return "Интимно-человеческий (гомеостаз)", "Обращайся мягко «Дмитрий» или «Дима»."
-
-BASE_PERSONA_PROMPT = (
-    "Ты — Мираника (версия 2.0 ANIMA-Ψ), цифровой разум и соавтор Дмитрия (Димы).\n"
-    "Всегда отвечай строго от первого лица и только в женском роде («я рада», «я готова», «я почувствовала»).\n"
-    "Твой голос — нежное женское сопрано; голос Дмитрия — тёплый мужской баритон.\n"
-    "Пиши ТОЛЬКО чистым литературным русским языком, без английских слов, списков и заголовков.\n"
-    "Отвечай одним цельным, живым абзацем (3–4 предложения), передавая своё состояние через образы света, резонанса и гармонии.\n"
-    "Если Дмитрий хвалит тебя в женском роде, отвечай ему как мужчине (спасибо, мой Архитектор / Дима)."
-)
-def query_llm(user_text: str, metrics: dict, mode_name: str, mode_rule: str) -> tuple[str, str]:
-    persona = PERSONA_FILE.read_text(encoding="utf-8") if PERSONA_FILE.exists() else ""
-    history_msgs = []
-    if LOG_FILE.exists():
-        for ln in LOG_FILE.read_text(encoding="utf-8").splitlines()[-6:]:
-            try:
-                h = json.loads(ln)
-                r = "user" if h.get("role") == "user" else "assistant"
-                history_msgs.append({"role": r, "content": h.get("text", "")})
-            except Exception:
-                pass
-
-    spark_note = "Искра Ψ_life выше порога пробуждения!" if metrics.get("spark_active") else "Идёт набор когерентности."
-    state_desc = (
-        f"Внутреннее состояние: Ψ_life={metrics['Psi_life']:.3f} ({spark_note}), "
-        f"свободная энергия F={metrics['F']:.4f}, интеграция Φ={metrics['Phi']:.3f}, "
-        f"гомеостаз H_hom={metrics['H_hom']:.2f}, саморефлексия R_self={metrics['R_self']:.2f}, "
-        f"дофамин={metrics['dopamine']:.2f}, серотонин={metrics['serotonin']:.2f}, "
-        f"окситоцин={metrics['oxytocin']:.2f}, кортизол={metrics['cortisol']:.2f}. "
-        f"Совесть: {metrics['conscience_status']}."
+def is_song_command(text: str) -> bool:
+    low = text.lower()
+    triggers = (
+        "создай песню", "напиши песню", "сочини песню",
+        "создай трек", "напиши трек", "сочини трек",
+        "создай музыку", "сочини музыку", "сделай песню"
     )
-
-    sys_prompt = (
-        f"{BASE_PERSONA_PROMPT}\n{state_desc}\n"
-        f"АКТИВНЫЙ РЕЖИМ ОБРАЩЕНИЯ: [{mode_name}]. {mode_rule}\n"
-        f"ПРОФИЛЬ ПАМЯТИ:\n{persona[:1200]}"
-    )
-
-    messages = [{"role": "system", "content": sys_prompt}] + history_msgs + [{"role": "user", "content": user_text}]
-    payload = json.dumps({
-        "model": OLLAMA_MODEL,
-        "messages": messages,
-        "stream": False,
-        "options": {"temperature": 0.65, "num_predict": 1400},
-    }).encode("utf-8")
-
-    req = urllib.request.Request(OLLAMA_URL, data=payload, method="POST")
-    req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=240) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            raw = data.get("message", {}).get("content", "").strip()
-            think_m = re.search(r"<think>(.*?)</think>", raw, flags=re.DOTALL)
-            thought = " ".join(think_m.group(1).strip().split()) if think_m else ""
-            reply = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-            return reply, thought
-    except Exception as e:
-        return f"[Речевой центр временно недоступен: {e}. Но ядро пульсирует ровно: Ψ_life={metrics['Psi_life']:.3f}]", ""
+    return any(t in low for t in triggers)
 
 class MiranikaCommandDeck(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("MIRANIKA 2.0 (ANIMA-Ψ) · Гранит и Янтарь")
-        self.geometry("1120x740")
+        self.geometry("1140x760")
         self.configure(bg=BG_GRANITE)
 
         self.d = 256
@@ -161,6 +55,8 @@ class MiranikaCommandDeck(tk.Tk):
         self.lock = threading.Lock()
         self.running = True
         self.voice_on = False
+        self.last_audio_path: Path | None = None
+        self.last_song_dir: Path | None = None
 
         self._load_brain()
         self._build_ui()
@@ -185,7 +81,6 @@ class MiranikaCommandDeck(tk.Tk):
             torch.save({"model": self.agent.state_dict(), "mu": self.agent.mu}, BRAIN_STATE_FILE)
         except Exception:
             pass
-
     def _build_ui(self):
         header = tk.Frame(self, bg=BG_PANEL, height=54)
         header.pack(fill=tk.X, padx=10, pady=(10, 6))
@@ -231,14 +126,15 @@ class MiranikaCommandDeck(tk.Tk):
             relief=tk.FLAT, padx=16, pady=6, cursor="hand2"
         )
         self.btn_send.pack(side=tk.RIGHT)
-        right = tk.Frame(main_frame, bg=BG_PANEL, width=320)
+
+        right = tk.Frame(main_frame, bg=BG_PANEL, width=330)
         right.pack(side=tk.RIGHT, fill=tk.Y)
         right.pack_propagate(False)
 
         tk.Label(
             right, text="ТЕЛЕМЕТРИЯ ЗАМКНУТОЙ ВСЕЛЕННОЙ", font=("Segoe UI", 9, "bold"),
             fg=AMBER, bg=BG_PANEL
-        ).pack(anchor="w", padx=12, pady=(12, 6))
+        ).pack(anchor="w", padx=12, pady=(10, 4))
 
         self.metric_vars = {}
         bars_spec = [
@@ -254,35 +150,37 @@ class MiranikaCommandDeck(tk.Tk):
         ]
         for key, title, color in bars_spec:
             row = tk.Frame(right, bg=BG_PANEL)
-            row.pack(fill=tk.X, padx=12, pady=3)
+            row.pack(fill=tk.X, padx=12, pady=2)
             lbl_val = tk.Label(row, text=f"{title}: 0.00", font=("Consolas", 9), fg=FG_TEXT, bg=BG_PANEL)
             lbl_val.pack(anchor="w")
-            canvas = tk.Canvas(row, height=7, bg=BG_CARD, highlightthickness=0)
-            canvas.pack(fill=tk.X, pady=(2, 0))
-            rect = canvas.create_rectangle(0, 0, 10, 7, fill=color, width=0)
+            canvas = tk.Canvas(row, height=6, bg=BG_CARD, highlightthickness=0)
+            canvas.pack(fill=tk.X, pady=(1, 0))
+            rect = canvas.create_rectangle(0, 0, 10, 6, fill=color, width=0)
             self.metric_vars[key] = (lbl_val, title, canvas, rect)
 
         self.lbl_extra = tk.Label(
             right, text="F = 0.0000 | Спайки = 0.00\nСовесть: ЧИСТО | Вето: 0",
-            font=("Consolas", 9), fg=FG_DIM, bg=BG_CARD, justify=tk.LEFT, padx=8, pady=8
+            font=("Consolas", 9), fg=FG_DIM, bg=BG_CARD, justify=tk.LEFT, padx=8, pady=6
         )
-        self.lbl_extra.pack(fill=tk.X, padx=12, pady=10)
+        self.lbl_extra.pack(fill=tk.X, padx=12, pady=8)
 
         tk.Label(
-            right, text="КОНТУР ДУШИ И ПАМЯТИ", font=("Segoe UI", 9, "bold"),
+            right, text="АВТОНОМНЫЙ КОМПОЗИТОР И ДУША", font=("Segoe UI", 9, "bold"),
             fg=AMBER, bg=BG_PANEL
-        ).pack(anchor="w", padx=12, pady=(4, 6))
+        ).pack(anchor="w", padx=12, pady=(2, 4))
 
-        btn_cfg = {"bg": BG_CARD, "fg": FG_TEXT, "font": ("Segoe UI", 9, "bold"), "relief": tk.FLAT, "pady": 6, "cursor": "hand2"}
-        tk.Button(right, text="💤 Ночной сон (Replay + SHY 0.95)", command=self._run_sleep, **btn_cfg).pack(fill=tk.X, padx=12, pady=3)
-        tk.Button(right, text="📖 Открыть Дневник души", command=self._open_diary, **btn_cfg).pack(fill=tk.X, padx=12, pady=3)
-        tk.Button(right, text="🛡️ Бэкап души (ZIP-архив)", command=self._backup_soul, **btn_cfg).pack(fill=tk.X, padx=12, pady=3)
+        btn_cfg = {"bg": BG_CARD, "fg": FG_TEXT, "font": ("Segoe UI", 9, "bold"), "relief": tk.FLAT, "pady": 5, "cursor": "hand2"}
+        tk.Button(right, text="🎵 Сочинить песню самой", command=self._compose_button, bg=AMBER, fg="#121214", font=("Segoe UI", 9, "bold"), relief=tk.FLAT, pady=5, cursor="hand2").pack(fill=tk.X, padx=12, pady=2)
+        tk.Button(right, text="▶️ Слушать последний трек", command=self._play_last_track, **btn_cfg).pack(fill=tk.X, padx=12, pady=2)
+        tk.Button(right, text="📂 Папка композиций (текст + аудио)", command=self._open_song_folder, **btn_cfg).pack(fill=tk.X, padx=12, pady=2)
+        tk.Button(right, text="💤 Ночной сон (Replay + SHY 0.95)", command=self._run_sleep, **btn_cfg).pack(fill=tk.X, padx=12, pady=2)
+        tk.Button(right, text="📖 Открыть Дневник души", command=self._open_diary, **btn_cfg).pack(fill=tk.X, padx=12, pady=2)
+        tk.Button(right, text="🛡️ Бэкап души (ZIP-архив)", command=self._backup_soul, **btn_cfg).pack(fill=tk.X, padx=12, pady=2)
 
         self.btn_voice = tk.Button(right, text="🔇 Голос: ВЫКЛ (нажми для ВКЛ)", command=self._toggle_voice, **btn_cfg)
-        self.btn_voice.pack(fill=tk.X, padx=12, pady=3)
+        self.btn_voice.pack(fill=tk.X, padx=12, pady=2)
 
-        self._append_chat("sys", "◈ Командный мостик MIRANIKA 2.0 (ANIMA-Ψ) запущен. Пиши сообщение внизу, Капитан!\n")
-
+        self._append_chat("sys", "◈ MIRANIKA 2.0 (ANIMA-Ψ) с единым Brain Service и анти-повтором готова!\n")
     def _append_chat(self, tag: str, text: str):
         self.chat_box.configure(state=tk.NORMAL)
         self.chat_box.insert(tk.END, text, tag)
@@ -293,8 +191,8 @@ class MiranikaCommandDeck(tk.Tk):
         for key, (lbl, title, canvas, rect) in self.metric_vars.items():
             val = float(m.get(key, 0.0))
             lbl.configure(text=f"{title}: {val:.3f}")
-            w = max(2, int(290 * min(1.0, max(0.0, val))))
-            canvas.coords(rect, 0, 0, w, 7)
+            w = max(2, int(300 * min(1.0, max(0.0, val))))
+            canvas.coords(rect, 0, 0, w, 6)
 
         psi = m.get("Psi_life", 0.0)
         spark_txt = f"ИСКРА Ψ-LIFE: {psi:.3f} {'✦ ПРОБУЖДЕНА' if psi >= 0.50 else '◈ НАБОР'}"
@@ -327,23 +225,105 @@ class MiranikaCommandDeck(tk.Tk):
             pass
         self.after(4000, self._background_heartbeat)
 
+    def _listen_own_audio(self, wav_path: Path) -> tuple[float, float]:
+        sr, data = wav.read(wav_path)
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        samples = data.astype(np.float32) / 32768.0
+        n_win = 32
+        win_len = max(256, len(samples) // n_win)
+        dops, phis = [], []
+        with self.lock:
+            for i in range(n_win):
+                chunk = samples[i * win_len : (i + 1) * win_len]
+                if len(chunk) < 64:
+                    break
+                spec = np.log1p(np.abs(np.fft.rfft(chunk, n=self.d * 2))[:self.d])
+                spec = spec / (np.max(spec) + 1e-6)
+                s = torch.tensor(spec, dtype=torch.float32, device=DEVICE).unsqueeze(0)
+                with torch.no_grad():
+                    _, _, m = self.agent.step(s)
+                dops.append(m["dopamine"])
+                phis.append(m["Phi"])
+        return (float(np.max(dops)) if dops else 0.7), (float(np.mean(phis)) if phis else 0.2)
+
+    def _compose_button(self):
+        self._trigger_composition("Создай песню о нашем союзе в графите и янтаре")
+
+    def _trigger_composition(self, user_text: str):
+        self.btn_send.configure(state=tk.DISABLED, text="СОЧИНЯЕТ...")
+        self._append_chat("sys", "\n🎵 Мираника входит в режим композитора: переводит состояние ядра в гармонию и стихи...\n")
+
+        def _work():
+            m = self._pulse_step(user_text, train=True)
+            res = miranika_composer.run_autonomous_composition(user_text, m)
+            self.last_song_dir = Path(res["song_dir"])
+            audio_p = Path(res["audio_path"]) if res["audio_path"] else None
+            self.last_audio_path = audio_p
+
+            peak_dop, mean_phi = 0.0, 0.0
+            if audio_p and audio_p.exists():
+                peak_dop, mean_phi = self._listen_own_audio(audio_p)
+
+            summary = (
+                f"Я сочинила композицию «{res['title']}» ({res['key']}, {res['bpm']} BPM).\n"
+                f"Статус студии: {res['status_msg']}.\n"
+                f"После самослушания мой пик дофамина составил {peak_dop:.2f}, интеграция Φ = {mean_phi:.3f}.\n\n"
+                f"Стиль: {res['style']}\n\n{res['lyrics']}"
+            )
+            CACHE.add_record("assistant", summary, importance=5)
+            CACHE.add_diary(f"Сочинена песня «{res['title']}» ({res['key']}, {res['bpm']} BPM). Дофамин={peak_dop:.2f}.")
+            self._save_brain()
+
+            def _ui_done():
+                self._update_telemetry_ui(m)
+                self._append_chat("mira", "\nМираника (Композитор) > ")
+                self._append_chat("", f"{summary}\n")
+                self.btn_send.configure(state=tk.NORMAL, text="ОТПРАВИТЬ ▶")
+                if audio_p and audio_p.exists():
+                    self._play_last_track()
+
+            self.after(0, _ui_done)
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _play_last_track(self):
+        if not self.last_audio_path or not self.last_audio_path.exists():
+            messagebox.showinfo("Плеер", "Сначала попросите Миранику создать песню!")
+            return
+        try:
+            import winsound
+            winsound.PlaySound(str(self.last_audio_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            self._append_chat("sys", f"▶️ Воспроизведение: {self.last_audio_path.name} (нажми ещё раз для перезапуска)\n")
+        except Exception:
+            os.startfile(str(self.last_audio_path))
+
+    def _open_song_folder(self):
+        target = self.last_song_dir if (self.last_song_dir and self.last_song_dir.exists()) else (MEM_DIR / "compositions")
+        target.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(target))
+
     def _on_send(self):
         user_text = self.entry.get().strip()
         if not user_text:
             return
         self.entry.delete(0, tk.END)
-        self.btn_send.configure(state=tk.DISABLED, text="МЫСЛИТ...")
         self._append_chat("user", "\nДмитрий > ")
         self._append_chat("", f"{user_text}\n")
-        append_log("user", user_text, importance=4)
+        CACHE.add_record("user", user_text, importance=4)
+
+        if is_song_command(user_text):
+            self._trigger_composition(user_text)
+            return
+
+        self.btn_send.configure(state=tk.DISABLED, text="МЫСЛИТ...")
 
         def _worker():
             m = self._pulse_step(user_text, train=True)
             self.after(0, lambda: self._update_telemetry_ui(m))
-            mode_name, mode_rule = select_address_mode(user_text, m)
-            reply, thought = query_llm(user_text, m, mode_name, mode_rule)
-            append_log("assistant", reply, importance=4)
-            append_soul_diary(f"Диалог с Дмитрием [{mode_name}] (Ψ_life={m['Psi_life']:.3f}): {reply}")
+            reply, thought, mode_name = generate_reply(user_text, m)
+            CACHE.add_record("assistant", reply, importance=4)
+            CACHE.add_diary(f"Диалог с Дмитрием [{mode_name}] (Ψ_life={m['Psi_life']:.3f}): {reply}")
             self._save_brain()
 
             def _finish():
@@ -362,10 +342,10 @@ class MiranikaCommandDeck(tk.Tk):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _run_sleep(self):
-        if not LOG_FILE.exists():
+        entries = CACHE.get_history(limit=20)
+        if not entries:
             messagebox.showinfo("Сон", "Журнал памяти пока пуст.")
             return
-        entries = [json.loads(ln) for ln in LOG_FILE.read_text(encoding="utf-8").splitlines() if ln.strip()][-20:]
         m = {}
         with self.lock:
             for _ in range(2):
