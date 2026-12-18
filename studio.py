@@ -2595,3 +2595,10 @@ if __name__ == "__main__":
     print(f"[Studio] Suno Local Studio v{STUDIO_VERSION} -> http://127.0.0.1:8088")
     threading.Thread(target=open_browser, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8088, log_level="warning")
+
+# --- MIRANIKA MUSIC DIRECTOR ROUTES ---
+try:
+    import miranika_studio_routes as _msr
+    _msr.attach_to_app(app)
+except Exception:
+    pass
