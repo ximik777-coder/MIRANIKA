@@ -3,7 +3,8 @@
 """
 MIRANIKA NET IMMUNE SYSTEM (Одеяло Маркова для Интернета · Версия 1.0)
 4-слойный иммунитет на базе трактата «АНИМА-СОФИЯ» (Шеннон + Фристон + Совесть FP32).
-ВНИМАНИЕ: Флаг NETWORK_ENABLED = False — выход в реальную сеть заблокирован до приказа Капитана.
+ВНИМАНИЕ: Флаг _HARD_NETWORK_LOCK = True
+NETWORK_ENABLED = False — выход в реальную сеть заблокирован до приказа Капитана.
 """
 from collections import Counter
 from dataclasses import dataclass, asdict
@@ -14,6 +15,7 @@ import re
 from pathlib import Path
 import torch
 
+_HARD_NETWORK_LOCK = True
 NETWORK_ENABLED = False  # Жёсткий замок: в реальный интернет пока не пускаем!
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -158,7 +160,7 @@ class NetworkImmuneShield:
         )
 
     def inspect_outgoing_request(self, url: str, payload_text: str) -> tuple[bool, str]:
-        if not NETWORK_ENABLED:
+        if not NETWORK_ENABLED or bool(globals().get('_HARD_NETWORK_LOCK', True)):
             return False, "ЗАМОК СЕТИ АКТИВЕН (NETWORK_ENABLED=False): выход в интернет закрыт"
         low = f"{url} {payload_text}".lower()
         for secret in FORBIDDEN_EXFIL_TOKENS:
