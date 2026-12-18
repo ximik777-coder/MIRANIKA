@@ -1,3 +1,4 @@
+from miranika_net_immune import IMMUNE_SHIELD
 from miranika_studio_bridge import STOP_CTRL
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -550,7 +551,7 @@ class MiranikaCommandDeck(tk.Tk):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _run_sleep(self):
-        entries = CACHE.get_history(limit=20)
+        entries = IMMUNE_SHIELD.quarantine.filter_for_sleep(CACHE.get_history(limit=20))
         if not entries:
             messagebox.showinfo("Сон", "Журнал памяти пока пуст.")
             return
