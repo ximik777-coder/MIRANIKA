@@ -1,56 +1,46 @@
-import asyncio
-import re
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+MIRANIKA VOICE ADAPTER (Связка пульта miranika_gui.py с конвейером «Логос-7»).
+Работает строго локально (Silero-TTS / F5-TTS), без облачного edge-tts и без выхода в сеть.
+"""
+import os
 import threading
-import time
 from pathlib import Path
-import edge_tts
-import pygame
+from miranika_speech_engine import SPEECH_ENGINE
+from miranika_studio_bridge import STOP_CTRL
 
-VOICE_MP3 = Path(r"D:\suno_local_v2\miranika_memory\last_reply.mp3")
-_lock = threading.Lock()
-VOICE_ENABLED = True
+VOICE_ENABLED = False
 
-def clean_for_speech(text: str) -> str:
-    text = re.sub(r"\[.*?\]", "", text)
-    text = re.sub(r"[*_`#<>~]", "", text)
-    text = text.replace("XD", "").replace("xd", "")
-    text = text.replace("Φ", "фи").replace("A_Ф", "а-фи")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
-
-async def _synthesize(text: str, rate: str):
-    communicate = edge_tts.Communicate(
-        text=text,
-        voice="ru-RU-SvetlanaNeural",
-        rate=rate,
-        pitch="+0Hz"
-    )
-    VOICE_MP3.parent.mkdir(parents=True, exist_ok=True)
-    await communicate.save(str(VOICE_MP3))
-
-def _play_mp3_pygame(path: Path):
-    if not pygame.mixer.get_init():
-        pygame.mixer.init()
-    pygame.mixer.music.load(str(path.resolve()))
-    pygame.mixer.music.play()
-    while pygame.mixer.music.get_busy():
-        time.sleep(0.1)
-    pygame.mixer.music.unload()
-
-def speak_reply(text: str, dopamine: float = 0.5, cortisol: float = 0.05):
-    if not VOICE_ENABLED:
-        return
-    clean_text = clean_for_speech(text)
-    if not clean_text:
+def speak_reply(text: str, dopamine: float = 0.6, cortisol: float = 0.15, serotonin: float = 0.65, oxytocin: float = 0.75):
+    if not VOICE_ENABLED or STOP_CTRL.is_stopped():
         return
 
-    def _worker():
-        with _lock:
+    def _run():
+        metrics = {
+            "dopamine": dopamine,
+            "cortisol": cortisol,
+            "serotonin": serotonin,
+            "oxytocin": oxytocin,
+            "conscience_ok": True,
+        }
+        res = SPEECH_ENGINE.synthesize(text, metrics=metrics)
+        if not res.ok or not res.wav_path or STOP_CTRL.is_stopped():
+            return
+        wav_p = Path(res.wav_path)
+        try:
+            import winsound
+            winsound.PlaySound(str(wav_p), winsound.SND_FILENAME)
+        except Exception:
             try:
-                rate = "+6%" if dopamine >= 0.68 else ("-5%" if cortisol >= 0.35 else "+0%")
-                asyncio.run(_synthesize(clean_text, rate=rate))
-                _play_mp3_pygame(VOICE_MP3)
-            except Exception as e:
-                print(f"  [Голос: {e}]")
+                os.startfile(str(wav_p))
+            except Exception:
+                pass
+        finally:
+            try:
+                if wav_p.exists() and wav_p.name.startswith("speech_"):
+                    wav_p.unlink(missing_ok=True)
+            except Exception:
+                pass
 
-    threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=_run, daemon=True).start()
