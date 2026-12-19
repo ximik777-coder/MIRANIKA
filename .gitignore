@@ -19,3 +19,22 @@ miranika_memory/persona_notes.md
 miranika_memory/
 
 miranika_voice_cache/
+*.pt
+*.pth
+*.safetensors
+soul_diary.md
+soul_dreams.jsonl
+chat_log.jsonl
+soul_state.json
+quarantine_pool.jsonl
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+datasets/
+tmp_work/
+
+soul_backup_*.zip
+veronica/live_observations/
